@@ -1,0 +1,343 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Afia AR Dictionary</title>
+    <style>
+        body, html {
+            margin: 0;
+            padding: 0;
+            width: 100%;
+            height: 100%;
+            overflow: hidden;
+            background-color: #000;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+        }
+
+        #ar-video-bg {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            object-fit: cover;
+            z-index: 1;
+            transform: scaleX(-1); 
+        }
+
+        #avatar-canvas-container {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            z-index: 2;
+        }
+
+        #ui-layer {
+            position: absolute;
+            bottom: 40px;
+            left: 50%;
+            transform: translateX(-50%);
+            z-index: 3;
+            text-align: center;
+            color: white;
+            background: rgba(0, 0, 0, 0.6);
+            padding: 15px 40px;
+            border-radius: 30px;
+            border: 1px solid rgba(255, 255, 255, 0.2);
+            backdrop-filter: blur(10px);
+            box-shadow: 0 4px 15px rgba(0,0,0,0.3);
+            transition: all 0.3s ease;
+        }
+
+        #ui-layer h1 {
+            margin: 0;
+            font-size: 26px;
+            font-weight: 600;
+            letter-spacing: 1px;
+        }
+
+        #status-text {
+            margin: 5px 0 0 0;
+            font-size: 14px;
+            color: #ccc;
+            font-weight: bold;
+            transition: color 0.3s ease;
+        }
+
+        #loading-screen {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background-color: #121212;
+            z-index: 10;
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            color: white;
+            transition: opacity 0.5s ease;
+        }
+
+        .spinner {
+            border: 4px solid rgba(255, 255, 255, 0.1);
+            border-top: 4px solid #fff;
+            border-radius: 50%;
+            width: 40px;
+            height: 40px;
+            animation: spin 1s linear infinite;
+            margin-bottom: 20px;
+        }
+
+        @keyframes spin {
+            0% { transform: rotate(0deg); }
+            100% { transform: rotate(360deg); }
+        }
+    </style>
+</head>
+<body>
+
+    <div id="loading-screen">
+        <div class="spinner"></div>
+        <h2 id="loading-text">Waking up Afia...</h2>
+    </div>
+
+    <video id="ar-video-bg" autoplay playsinline muted></video>
+    <div id="avatar-canvas-container"></div>
+
+    <div id="ui-layer">
+        <h1>Afia</h1>
+        <p id="status-text">Initializing...</p>
+    </div>
+
+    <script type="importmap">
+        {
+            "imports": {
+                "three": "https://cdn.jsdelivr.net/npm/three@0.164.0/build/three.module.js",
+                "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.164.0/examples/jsm/"
+            }
+        }
+    </script>
+
+    <script type="module">
+        import * as THREE from 'three';
+        import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+
+        // ==========================================
+        // PHASE 1: AR WEBCAM & 3D AVATAR SETUP
+        // ==========================================
+        async function setupWebcam() {
+            const videoElement = document.getElementById('ar-video-bg');
+            try {
+                const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user' } });
+                videoElement.srcObject = stream;
+            } catch (error) {
+                console.error("Camera access denied.", error);
+            }
+        }
+
+        const container = document.getElementById('avatar-canvas-container');
+        const scene = new THREE.Scene();
+        const camera = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 0.1, 100);
+        camera.position.set(0, 1.5, 5); 
+
+        const renderer = new THREE.WebGLRenderer({ alpha: true, antialias: true });
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        renderer.setPixelRatio(window.devicePixelRatio);
+        renderer.outputColorSpace = THREE.SRGBColorSpace; 
+        container.appendChild(renderer.domElement);
+
+        const ambientLight = new THREE.AmbientLight(0xffffff, 1.5); 
+        scene.add(ambientLight);
+        const directionalLight = new THREE.DirectionalLight(0xffffff, 2.0);
+        directionalLight.position.set(2, 5, 3);
+        scene.add(directionalLight);
+
+        const loader = new GLTFLoader();
+        let avatar;
+        const avatarUrl = 'https://cdn.jsdelivr.net/gh/mrdoob/three.js@master/examples/models/gltf/RobotExpressive/RobotExpressive.glb';
+
+        loader.load(
+            avatarUrl,
+            (gltf) => {
+                avatar = gltf.scene;
+                avatar.position.set(0, -2, 0); 
+                avatar.scale.set(0.6, 0.6, 0.6);
+                scene.add(avatar);
+
+                const loadingScreen = document.getElementById('loading-screen');
+                loadingScreen.style.opacity = '0';
+                setTimeout(() => { loadingScreen.style.display = 'none'; }, 500);
+            },
+            (xhr) => {},
+            (error) => { console.error("Error loading avatar:", error); }
+        );
+
+        const clock = new THREE.Clock();
+        function animate() {
+            requestAnimationFrame(animate);
+            const elapsedTime = clock.getElapsedTime();
+            if (avatar) {
+                avatar.position.y = -2 + Math.sin(elapsedTime * 1.5) * 0.05;
+                avatar.rotation.y = Math.sin(elapsedTime * 0.8) * 0.05;
+            }
+            renderer.render(scene, camera);
+        }
+
+        window.addEventListener('resize', () => {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        });
+
+        setupWebcam();
+        animate();
+
+        // ==========================================
+        // PHASE 2: WAKE WORD & AUDIO CAPTURE
+        // ==========================================
+        const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+        const statusText = document.getElementById('status-text');
+
+        if (!SpeechRecognition) {
+            statusText.innerText = "Speech API not supported in this browser. Please use Chrome.";
+            statusText.style.color = "#ef4444"; 
+        } else {
+            const recognition = new SpeechRecognition();
+            recognition.continuous = true;
+            recognition.interimResults = false;
+            
+            // Localized to Ghanaian English to better catch the accent
+            recognition.lang = 'en-GH'; 
+            
+            let isAwake = false;
+            let mediaRecorder;
+            let audioChunks = [];
+
+            // A phonetic net to catch how the browser misinterprets "Afia"
+            const wakeWords = [
+                'afia', 
+                'affia', 
+                'a fia', 
+                'alfia', 
+                'sofia', 
+                'africa', 
+                'a few', 
+                'fia',
+                'hafia',
+                'safia'
+            ];
+
+            recognition.onstart = () => {
+                if (!isAwake) {
+                    statusText.innerText = 'Say "Afia" to wake me up';
+                    statusText.style.color = "#ccc";
+                }
+            };
+
+            recognition.onresult = (event) => {
+                const lastResultIndex = event.results.length - 1;
+                const transcript = event.results[lastResultIndex][0].transcript.toLowerCase().trim();
+                
+                // Print exactly what the browser thinks it heard to the console
+                console.log("Browser heard:", transcript);
+
+                // Check if any of our phonetic traps are inside the transcript
+                const isWakeWordSpoken = wakeWords.some(word => transcript.includes(word));
+
+                if (!isAwake && isWakeWordSpoken) {
+                    startActiveListening();
+                }
+            };
+
+            recognition.onerror = (event) => {
+    // Ignore the default silence timeout so it doesn't spam the console
+    if (event.error === 'no-speech') {
+        return; 
+    }
+    console.error("Speech Recognition Error:", event.error);
+};
+
+            recognition.onend = () => {
+                if (!isAwake) {
+                    recognition.start(); 
+                }
+            };
+
+            async function startActiveListening() {
+                isAwake = true;
+                recognition.stop(); 
+                
+                statusText.innerText = "Listening to your query...";
+                statusText.style.color = "#4ade80"; 
+
+                if (avatar) {
+                    avatar.scale.set(0.65, 0.65, 0.65); 
+                }
+
+                try {
+                    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+                    mediaRecorder = new MediaRecorder(stream);
+                    audioChunks = [];
+
+                    mediaRecorder.ondataavailable = (event) => {
+                        if (event.data.size > 0) {
+                            audioChunks.push(event.data);
+                        }
+                    };
+
+                    mediaRecorder.onstop = () => {
+                        const audioBlob = new Blob(audioChunks, { type: 'audio/webm' });
+                        statusText.innerText = "Processing query...";
+                        statusText.style.color = "#facc15"; 
+                        
+                        sendAudioToBackend(audioBlob);
+                    };
+
+                    mediaRecorder.start();
+
+                    setTimeout(() => {
+                        if (mediaRecorder.state === "recording") {
+                            mediaRecorder.stop();
+                        }
+                    }, 5000);
+
+                } catch (err) {
+                    console.error("Microphone access denied for recording:", err);
+                    resetToWakeWord();
+                }
+            }
+
+            function sendAudioToBackend(audioBlob) {
+                const formData = new FormData();
+                formData.append("audio", audioBlob, "user_query.webm");
+
+                console.log("Phase 2 Success: Audio Blob generated.", audioBlob.size, "bytes");
+                
+                setTimeout(() => {
+                    statusText.innerText = "Query captured. Ready for backend.";
+                    statusText.style.color = "#ccc";
+                    
+                    setTimeout(resetToWakeWord, 2000);
+                }, 1000);
+            }
+
+            function resetToWakeWord() {
+                isAwake = false;
+                if (avatar) {
+                    avatar.scale.set(0.6, 0.6, 0.6); 
+                }
+                recognition.start();
+            }
+
+            setTimeout(() => {
+                recognition.start();
+            }, 1000);
+        }
+    </script>
+</body>
+</html>
