@@ -98,6 +98,9 @@
             100% { transform: rotate(360deg); }
         }
     </style>
+
+    <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@1.3.1/dist/tf.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@tensorflow-models/speech-commands@0.4.0/dist/speech-commands.min.js"></script>
 </head>
 <body>
 
@@ -111,7 +114,7 @@
 
     <div id="ui-layer">
         <h1>Afia</h1>
-        <p id="status-text">Initializing...</p>
+        <p id="status-text">Initializing AI Model...</p>
     </div>
 
     <script type="importmap">
@@ -198,146 +201,135 @@
         animate();
 
         // ==========================================
-        // PHASE 2: WAKE WORD & AUDIO CAPTURE
+        // PHASE 2: CUSTOM TENSORFLOW WAKE WORD
         // ==========================================
-        const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+        const URL = "https://teachablemachine.withgoogle.com/models/BJpvp3plw/";
         const statusText = document.getElementById('status-text');
+        
+        let recognizer;
+        let isAwake = false;
+        let mediaRecorder;
+        let audioChunks = [];
 
-        if (!SpeechRecognition) {
-            statusText.innerText = "Speech API not supported in this browser. Please use Chrome.";
-            statusText.style.color = "#ef4444"; 
-        } else {
-            const recognition = new SpeechRecognition();
-            recognition.continuous = true;
-            recognition.interimResults = false;
+        async function initWakeWord() {
+            const checkpointURL = URL + "model.json";
+            const metadataURL = URL + "metadata.json";
+
+            // Initialize the Teachable Machine Speech Command model
+            recognizer = speechCommands.create(
+                "BROWSER_FFT", // Fourier transform type required by TM
+                undefined,
+                checkpointURL,
+                metadataURL
+            );
+
+            // Ensure model is loaded before listening
+            await recognizer.ensureModelLoaded();
+            console.log("Custom AI Model Loaded. Classes:", recognizer.wordLabels());
             
-            // Localized to Ghanaian English to better catch the accent
-            recognition.lang = 'en-GH'; 
+            startListeningToWakeWord();
+        }
+
+        function startListeningToWakeWord() {
+            isAwake = false;
+            if (avatar) avatar.scale.set(0.6, 0.6, 0.6);
+            statusText.innerText = 'Say "Afia" to wake me up';
+            statusText.style.color = "#ccc";
+
+            recognizer.listen(result => {
+                const scores = result.scores;
+                const classLabels = recognizer.wordLabels();
+                
+                // Find the class with the highest probability score
+                let maxScore = 0;
+                let maxLabel = "";
+                for (let i = 0; i < classLabels.length; i++) {
+                    if (scores[i] > maxScore) {
+                        maxScore = scores[i];
+                        maxLabel = classLabels[i];
+                    }
+                }
+
+                // If the highest probability class contains 'afia' and is over 80% confident
+                if (maxLabel.toLowerCase().includes('afia') && maxScore > 0.80) {
+                    console.log(`Wake Word Detected! Confidence: ${(maxScore * 100).toFixed(2)}%`);
+                    triggerActiveListening();
+                }
+            }, {
+                includeSpectrogram: false,
+                probabilityThreshold: 0.80, // Minimum confidence needed to fire
+                invokeCallbackOnNoiseAndUnknown: true,
+                overlapFactor: 0.50 // How often the model checks the audio buffer
+            });
+        }
+
+        async function triggerActiveListening() {
+            if (isAwake) return;
+            isAwake = true;
             
-            let isAwake = false;
-            let mediaRecorder;
-            let audioChunks = [];
+            // Immediately stop the wake word listener so it doesn't conflict with the MediaRecorder
+            await recognizer.stopListening();
 
-            // A phonetic net to catch how the browser misinterprets "Afia"
-            const wakeWords = [
-                'afia', 
-                'affia', 
-                'a fia', 
-                'alfia', 
-                'sofia', 
-                'africa', 
-                'a few', 
-                'fia',
-                'hafia',
-                'safia'
-            ];
+            statusText.innerText = "Listening to your query...";
+            statusText.style.color = "#4ade80"; 
+            if (avatar) avatar.scale.set(0.65, 0.65, 0.65); 
 
-            recognition.onstart = () => {
-                if (!isAwake) {
-                    statusText.innerText = 'Say "Afia" to wake me up';
-                    statusText.style.color = "#ccc";
-                }
-            };
+            try {
+                const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+                mediaRecorder = new MediaRecorder(stream);
+                audioChunks = [];
 
-            recognition.onresult = (event) => {
-                const lastResultIndex = event.results.length - 1;
-                const transcript = event.results[lastResultIndex][0].transcript.toLowerCase().trim();
-                
-                // Print exactly what the browser thinks it heard to the console
-                console.log("Browser heard:", transcript);
+                mediaRecorder.ondataavailable = (event) => {
+                    if (event.data.size > 0) audioChunks.push(event.data);
+                };
 
-                // Check if any of our phonetic traps are inside the transcript
-                const isWakeWordSpoken = wakeWords.some(word => transcript.includes(word));
-
-                if (!isAwake && isWakeWordSpoken) {
-                    startActiveListening();
-                }
-            };
-
-            recognition.onerror = (event) => {
-    // Ignore the default silence timeout so it doesn't spam the console
-    if (event.error === 'no-speech') {
-        return; 
-    }
-    console.error("Speech Recognition Error:", event.error);
-};
-
-            recognition.onend = () => {
-                if (!isAwake) {
-                    recognition.start(); 
-                }
-            };
-
-            async function startActiveListening() {
-                isAwake = true;
-                recognition.stop(); 
-                
-                statusText.innerText = "Listening to your query...";
-                statusText.style.color = "#4ade80"; 
-
-                if (avatar) {
-                    avatar.scale.set(0.65, 0.65, 0.65); 
-                }
-
-                try {
-                    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-                    mediaRecorder = new MediaRecorder(stream);
-                    audioChunks = [];
-
-                    mediaRecorder.ondataavailable = (event) => {
-                        if (event.data.size > 0) {
-                            audioChunks.push(event.data);
-                        }
-                    };
-
-                    mediaRecorder.onstop = () => {
-                        const audioBlob = new Blob(audioChunks, { type: 'audio/webm' });
-                        statusText.innerText = "Processing query...";
-                        statusText.style.color = "#facc15"; 
-                        
-                        sendAudioToBackend(audioBlob);
-                    };
-
-                    mediaRecorder.start();
-
-                    setTimeout(() => {
-                        if (mediaRecorder.state === "recording") {
-                            mediaRecorder.stop();
-                        }
-                    }, 5000);
-
-                } catch (err) {
-                    console.error("Microphone access denied for recording:", err);
-                    resetToWakeWord();
-                }
-            }
-
-            function sendAudioToBackend(audioBlob) {
-                const formData = new FormData();
-                formData.append("audio", audioBlob, "user_query.webm");
-
-                console.log("Phase 2 Success: Audio Blob generated.", audioBlob.size, "bytes");
-                
-                setTimeout(() => {
-                    statusText.innerText = "Query captured. Ready for backend.";
-                    statusText.style.color = "#ccc";
+                mediaRecorder.onstop = () => {
+                    const audioBlob = new Blob(audioChunks, { type: 'audio/webm' });
+                    statusText.innerText = "Processing query...";
+                    statusText.style.color = "#facc15"; 
                     
-                    setTimeout(resetToWakeWord, 2000);
-                }, 1000);
-            }
+                    sendAudioToBackend(audioBlob);
+                    
+                    // Stop the specific microphone tracks opened for the query
+                    stream.getTracks().forEach(track => track.stop());
+                };
 
-            function resetToWakeWord() {
-                isAwake = false;
-                if (avatar) {
-                    avatar.scale.set(0.6, 0.6, 0.6); 
-                }
-                recognition.start();
-            }
+                mediaRecorder.start();
 
+                // Automatically stop recording the query after 5 seconds
+                setTimeout(() => {
+                    if (mediaRecorder.state === "recording") {
+                        mediaRecorder.stop();
+                    }
+                }, 5000);
+
+            } catch (err) {
+                console.error("Microphone access denied for recording:", err);
+                startListeningToWakeWord(); // Fallback to wake word mode if query recording fails
+            }
+        }
+
+        function sendAudioToBackend(audioBlob) {
+            console.log("Phase 2 Success: Audio Blob generated.", audioBlob.size, "bytes");
+            
+            // Simulated backend upload delay
             setTimeout(() => {
-                recognition.start();
+                statusText.innerText = "Query captured. Ready for backend.";
+                statusText.style.color = "#ccc";
+                
+                // Restart the wake word listener after the query is handled
+                setTimeout(() => {
+                    startListeningToWakeWord();
+                }, 2000);
             }, 1000);
         }
+
+        // Boot up the audio ML model
+        initWakeWord().catch(err => {
+            console.error("Failed to load custom AI model:", err);
+            statusText.innerText = "Error loading wake word model.";
+            statusText.style.color = "#ef4444";
+        });
     </script>
 </body>
 </html>
